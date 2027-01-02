@@ -59,10 +59,12 @@ jobs:
       - name: Set version number
         working-directory: mobile/android
         run: |
-          # versionCode must always go up; versionName comes from the tag (v2.1.0 → 2.1.0).
+          # versionCode must always go up, or phones refuse the update. Release and test builds have separate
+          # run numbers, so use the time instead (minutes since 1970). versionName comes from the tag (v2.1.0 → 2.1.0).
+          CODE=$(( $(date +%s) / 60 ))
           NAME="${GITHUB_REF_NAME#v}"
           [ "$IS_RELEASE" = "true" ] || NAME="dev-${{ github.run_number }}"
-          sed -i "s/versionCode [0-9]*/versionCode ${{ github.run_number }}/" app/build.gradle
+          sed -i "s/versionCode [0-9]*/versionCode $CODE/" app/build.gradle
           sed -i "s/versionName \"[^\"]*\"/versionName \"$NAME\"/" app/build.gradle
           grep -E "versionCode|versionName" app/build.gradle
 
