@@ -35,6 +35,32 @@ async function api(method, path, body) {
 const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="5" width="28" height="20" rx="6" fill="var(--accent)"/><path d="M13 10.5v9l7.5-4.5z" fill="var(--accent-ink)"/><rect x="10" y="27" width="12" height="2.5" rx="1.25" fill="var(--sun)"/></svg>`;
 const OUT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h11"/></svg>`;
 
+/* Google sign-in in the Android app. Google blocks its page inside apps, so it opens in the phone's
+   browser, which returns to littlescreen://auth with a one-time code. The verifier never leaves this
+   app until the swap, so a code picked up by another app is useless. */
+const CAP = window.Capacitor;
+const GOOGLE_NATIVE = Boolean(NATIVE && CAP?.getPlatform?.() === "android" && CAP.Plugins?.App && CAP.Plugins?.Browser);
+const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+async function startGoogle() {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+  localStorage.setItem("ls.googleVerifier", verifier);   // kept in storage because Android may close the app meanwhile
+  await CAP.Plugins.Browser.open({ url: `${API}/api/auth/google?from=native&challenge=${challenge}&tz=${encodeURIComponent(tz())}` });
+}
+async function finishGoogle(link) {
+  let u; try { u = new URL(link); } catch { return; }
+  const verifier = localStorage.getItem("ls.googleVerifier");
+  if (u.protocol !== "littlescreen:" || !verifier) return;   // not ours, or already used
+  localStorage.removeItem("ls.googleVerifier");
+  authMode = "login"; authNote = "";
+  try {
+    if (u.searchParams.get("error")) throw new Error(u.searchParams.get("error").slice(0, 200));
+    await api("POST", "/api/auth/google/exchange", { code: u.searchParams.get("code") || "", verifier });
+  } catch (e) { authNote = e.message; }
+  await boot();
+  if (ME && !ME.rules.whitelist.length) { TAB = "allow"; render(); }   // new account: start with channels
+}
+
 const EXT = IN_APP ? 'target="_blank" rel="noopener"' : "";
 
 let ME = undefined, TAB = location.hash.slice(1) || "requests", authMode = "login";
@@ -68,6 +94,7 @@ function render() {
   const app = $("#app");
   if (ME === undefined) { app.innerHTML = ""; return; }
   if (!ME) { app.innerHTML = authHTML(); wireAuth(); return; }
+  if (!TABS.some(t => t[0] === TAB)) TAB = "requests";   // e.g. signed in again after the kids mode screen
   app.innerHTML = shellHTML();
   wireShell();
   loadTab();
@@ -102,6 +129,7 @@ function authHTML() {
   return `<div class="wrap auth"><div class="panel">
     ${head(signup ? "Create a parent account" : "Parent sign in", signup ? "Manage what your children can watch from any phone or computer." : "Manage channels, requests and devices.")}
     ${note}
+    ${OPTS.google && GOOGLE_NATIVE ? `<button type="button" class="btn google" id="googleBtn">${GOOGLE_G}<span>Continue with Google</span></button><div class="or">or use email</div>` : ""}
     ${OPTS.google && !NATIVE ? `<a class="btn google" href="/api/auth/google?tz=${encodeURIComponent(tz())}${IN_APP ? "&from=app" : ""}">${GOOGLE_G}<span>Continue with Google</span></a><div class="or">or use email</div>` : ""}
     <form id="authForm" class="field" style="gap:12px" novalidate>
       <div class="field"><label for="em">Email</label><input id="em" type="email" autocomplete="email" required></div>
@@ -110,12 +138,13 @@ function authHTML() {
       <div id="authMsg"></div>
       <button class="btn primary">${signup ? "Create account" : "Sign in"}</button>
     </form>
-    ${OPTS.google && NATIVE && !signup ? `<p class="small muted">Do you sign in with Google? In the app, use your email and a password. ${OPTS.reset ? `Tap <b>Forgot password?</b> to create one.` : `Add one in the dashboard at <b>${esc(new URL(API).host)}/parent/</b>, under Settings.`}</p>` : ""}
+    ${OPTS.google && NATIVE && !GOOGLE_NATIVE && !signup ? `<p class="small muted">Do you sign in with Google? In the app, use your email and a password. ${OPTS.reset ? `Tap <b>Forgot password?</b> to create one.` : `Add one in the dashboard at <b>${esc(new URL(API).host)}/parent/</b>, under Settings.`}</p>` : ""}
     <p class="small muted" style="text-align:center">${signup ? "Already have an account?" : "New here?"} <button class="linkbtn" data-mode="${signup ? "login" : "signup"}">${signup ? "Sign in" : "Create an account"}</button></p>
     ${foot}
   </div></div>`;
 }
 function wireAuth() {
+  $("#googleBtn")?.addEventListener("click", () => startGoogle().catch(() => toast("Couldn't open the browser. Use your email instead.")));
   $("#notParent")?.addEventListener("click", () => {
     try { localStorage.removeItem("ls.mode"); } catch {}
     location.replace("./index.html");
@@ -157,6 +186,7 @@ function wireAuth() {
 function shellHTML() {
   return `<header class="bar"><div class="wrap">
       <div class="brand">${LOGO}<span>Little Screen</span></div><span class="pill">Parents</span><div class="spacer"></div>
+      ${IN_APP ? `<button class="btn sm primary" id="kidsMode">Kids mode</button>` : ""}
       <button class="btn sm ghost lock-out" id="signOut" aria-label="Sign out" title="Sign out (${esc(ME.email)})">${OUT}<span>Sign out</span></button>
     </div></header>
     <main class="wrap">
@@ -167,6 +197,7 @@ function shellHTML() {
 }
 function wireShell() {
   $$("[data-tab]").forEach(b => b.onclick = () => { TAB = b.dataset.tab; history.replaceState(null, "", "#" + TAB); render(); });
+  $("#kidsMode")?.addEventListener("click", () => kidsModeScreen($("#tabBody")));
   $("#signOut").onclick = async () => { 
     try { await api("POST", "/api/auth/logout", {}); } catch (e) { return toast(e.message); }
     if (NATIVE) session.set("");
@@ -180,6 +211,38 @@ async function loadTab() {
   try { await fns[TAB](body); } catch (e) { body.innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
 }
 async function refreshMe() { ME = await api("GET", "/api/me"); }
+
+/* ---------- kids mode (app only): hand this phone to your child ---------- */
+function kidsModeScreen(body) {
+  TAB = "kids"; clearInterval(window._devPoll);
+  $$("[data-tab]").forEach(b => b.setAttribute("aria-selected", "false"));
+  const back = `<button class="btn" id="kidsCancel">Cancel</button>`;
+  body.innerHTML = ME.pinSet ? `<div class="panel"><h2>Hand this phone to your child?</h2>
+      <p>They'll see only the videos you allow. Your dashboard is locked until you come back.</p>
+      <p><b>To come back:</b> tap the lock at the top, enter your PIN, then tap <b>Back to parent mode</b>.</p>
+      <div id="kidsMsg"></div>
+      <div class="row"><button class="btn primary" id="kidsGo">Switch to kids mode</button>${back}</div>
+      <p class="muted small">Not sure of your PIN? Change it in Settings first.</p></div>`
+    : `<div class="panel"><h2>Set a PIN first</h2>
+      <p>You'll use it to come back to parent mode, so your child can't open the dashboard.</p>
+      <div class="row"><button class="btn primary" id="kidsPin">Set a PIN</button>${back}</div></div>`;
+  window.scrollTo(0, 0);
+  const open = tab => { TAB = tab; history.replaceState(null, "", "#" + TAB); render(); };
+  $("#kidsCancel").onclick = () => open("requests");
+  $("#kidsPin")?.addEventListener("click", () => open("settings"));
+  $("#kidsGo")?.addEventListener("click", async e => {
+    e.currentTarget.disabled = true;
+    try {
+      const r = await api("POST", "/api/devices/kids-mode", { deviceId: localStorage.getItem("ls.kidsDevice") || "" });
+      localStorage.setItem("ls.kidsDevice", r.deviceId);
+      localStorage.setItem("ls.token", JSON.stringify(r.deviceToken));
+      localStorage.setItem("ls.mode", '"child"');
+      localStorage.removeItem("ls.feed");
+      if (NATIVE) session.set("");
+      location.replace("./index.html");
+    } catch (err) { if ($("#kidsMsg")) { $("#kidsMsg").innerHTML = `<div class="msg bad">${esc(err.message)}</div>`; $("#kidsGo").disabled = false; } }
+  });
+}
 
 /* ---------- requests ---------- */
 async function tabRequests(body) {
@@ -313,7 +376,7 @@ async function tabSettings(body) {
     <div class="field"><label for="sTz">Time zone (when the daily limit resets)</label><select id="sTz">${zones.map(z => `<option ${z === ME.tz ? "selected" : ""}>${esc(z)}</option>`).join("")}</select></div>
   </div>
   <div class="panel"><h2>Device PIN</h2>
-    <p class="muted small">Grown-ups use this PIN on the child's device to add time or unpair it. It's checked on the server and never stored on the device.</p>
+    <p class="muted small">Grown-ups use this PIN on the child's device to add time or unpair it, and to leave kids mode on your own phone. It's checked on the server and never stored on the device.</p>
     <p>${ME.pinSet ? `<span class="pill ok">PIN is set</span>` : `<span class="pill warn">No PIN yet</span>`}</p>
     <form id="pinForm" class="row"><input id="pinIn" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="4 to 6 numbers" aria-label="New PIN"><button class="btn primary">${ME.pinSet ? "Change PIN" : "Set PIN"}</button></form>
   </div>
@@ -359,4 +422,13 @@ async function tabSettings(body) {
 
 // keep the request badge fresh
 setInterval(async () => { if (ME && document.visibilityState === "visible") { const before = ME.pending; try { await refreshMe(); } catch { return; } if (ME.pending !== before) { const b = $(".tab[data-tab=requests]"); if (b) b.innerHTML = "Requests" + (ME.pending ? `<span class="badge">${ME.pending}</span>` : ""); if (TAB === "requests" && !$("#tabBody form")) loadTab(); } } }, 30000);
-if (window.LS_APP !== "child") boot();
+async function start() {
+  if (GOOGLE_NATIVE) {
+    CAP.Plugins.App.addListener("appUrlOpen", e => finishGoogle(e.url));
+    // If Android closed the app during sign-in, the return link is what started it again.
+    const link = localStorage.getItem("ls.googleVerifier") && (await CAP.Plugins.App.getLaunchUrl().catch(() => null))?.url;
+    if (link?.startsWith("littlescreen:")) { await finishGoogle(link); if (ME !== undefined) return; }
+  }
+  boot();
+}
+if (window.LS_APP !== "child") start();

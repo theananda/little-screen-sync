@@ -114,7 +114,7 @@ async function ping() {
     offline = false;
     if (FEED) { FEED.remaining = r.remaining; FEED.limit = r.limit; }
     if (!FEED || r.v !== FEED.v || Date.now() - lastFeedAt > 30 * 60e3) { lastFeedAt = Date.now(); loadFeed(); }
-    if (r.remaining === 0 && V.name !== "timeup" && V.name !== "grownup") { pausePlayer(); go({ name: "timeup" }); }
+    if (r.remaining === 0 && !["timeup", "grownup", "panel"].includes(V.name)) { pausePlayer(); go({ name: "timeup" }); }
     updateTimePill();
   } catch (e) { watched += send; if (e.offline) offline = true; }
 }
@@ -341,19 +341,30 @@ function panelHTML() {
   return `<header class="bar"><div class="wrap"><div class="brand">${ICON.logo}<span>Little Screen</span></div><span class="pill">Grown-ups</span><div class="spacer"></div>
     <button class="btn sm primary" data-go="home">${ICON.lock}<span>Lock</span></button></div></header>
   <main class="wrap">
+    ${FEED?.parentPhone ? `<div class="panel"><h2>Done with kids mode?</h2><p class="muted">Go back to your channels, requests and settings.</p><div><button class="btn primary" id="toParent">Back to parent mode</button></div></div>` : ""}
     <div class="panel"><h2>Watch time today</h2>
       <p class="muted">${r == null ? "There's no daily limit on this device." : `${Math.ceil(r / 60)} minutes left today.`}</p>
       ${r == null ? "" : `<div class="row"><button class="btn" data-extra="15">+15 min</button><button class="btn" data-extra="30">+30 min</button><button class="btn" data-extra="60">+1 hour</button></div>`}
     </div>
-    <div class="panel"><h2>Channels and rules</h2>
+    ${FEED?.parentPhone ? "" : `<div class="panel"><h2>Channels and rules</h2>
       <p class="muted small">Change channels, answer requests and set limits on your own phone: open Little Screen and choose <b>Me, a parent</b>, or use a browser:</p>
       <p><code>${esc(API)}/parent/</code></p>
     </div>
     <div class="panel"><h2>This device</h2><p class="muted small">Paired as <b>${esc(FEED?.deviceName || "this device")}</b>.</p>
-      <div><button class="btn danger" id="unpair">Unpair this device</button></div></div>
+      <div><button class="btn danger" id="unpair">Unpair this device</button></div></div>`}
   </main>`;
 }
 after.panel = () => {
+  $("#toParent")?.addEventListener("click", async ev => {
+    const b = ev.currentTarget; b.disabled = true;
+    try {
+      const r = await api("POST", "/api/device/grownup", { pin: gatePin, action: "parent" });
+      // The app gets a parent token; a browser gets its sign-in cookie with the reply.
+      if (r.token) try { localStorage.setItem("ls.parentToken", r.token); } catch {}
+      TOKEN = null; store.del("token"); store.del("feed"); setMode("parent");
+      location.replace("./parent.html");
+    } catch (e) { b.disabled = false; toast(e.message); }
+  });
   $$("[data-extra]").forEach(b => b.onclick = async () => {
     try { const r = await api("POST", "/api/device/grownup", { pin: gatePin, action: "extra", minutes: +b.dataset.extra }); if (FEED) FEED.remaining = r.remaining; toast(`Added ${b.dataset.extra} minutes`); render(); }
     catch (e) { toast(e.message); }
