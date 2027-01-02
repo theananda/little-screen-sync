@@ -1,7 +1,7 @@
 {
   "name": "Little Screen",
   "short_name": "Little Screen",
-  "description": "Videos from the channels your grown-up chose.",
+  "description": "YouTube for kids, with only the channels parents choose.",
   "start_url": "/app/",
   "scope": "/app/",
   "display": "standalone",

@@ -1,0 +1,21 @@
+/* Parent dashboard styles. Used by /parent/ and by the app's parent mode (app/parent.html). */
+.lock-out svg{width:16px;height:16px}
+.code{font-family:var(--display);font-size:2.6rem;letter-spacing:.2em;font-variant-numeric:tabular-nums;text-align:center;padding:12px;border-radius:14px;background:var(--sunk)}
+.meter{height:8px;border-radius:999px;background:var(--sunk);overflow:hidden}
+.meter i{display:block;height:100%;background:var(--accent)}
+.meter i.over{background:var(--danger)}
+.stat{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.stat b{font-family:var(--display);font-size:1.6rem;font-variant-numeric:tabular-nums}
+.req-actions{display:flex;flex-wrap:wrap;gap:8px;width:100%}
+.auth{max-width:420px;margin:0 auto;padding-block:48px}
+.status{font-size:.8rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em}
+#tabBody{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;min-width:0}
+.btn.google{background:var(--surface);color:var(--fg);gap:10px;width:100%}
+.auth a:not(.btn){color:var(--accent)}
+.btn.google svg{width:20px;height:20px}
+.or{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:.85rem}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
+.linkbtn{background:none;border:0;padding:4px 2px;color:var(--accent);font-weight:700;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.pw-label{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+@media (max-width:420px){.bar .pill{display:none}#kidsMode + .lock-out span{display:none}}
+@media (max-width:340px){#app:has(#kidsMode) .brand span{display:none}}

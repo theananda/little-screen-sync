@@ -1,6 +1,7 @@
 import "./env.js";   // must stay first: tidies PUBLIC_URL before other modules read it
 import express from "express";
 import path from "node:path";
+import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { q, one, migrate, purge, pool } from "./db.js";
 import { normalizeRules, parseInput, looksLikeSite, verdict, publicVideo, inList } from "./rules.js";
@@ -59,8 +60,31 @@ const COOKIE = "ls_sess";
 function setSession(res, token) {
   res.set("Set-Cookie", `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 86400}${PROD ? "; Secure" : ""}`);
 }
+// The Android and iOS apps run the dashboard from their own local address, where the cookie above
+// isn't sent. They get the token in the reply and send it back in a header instead.
+// No cookies are accepted from these addresses (there's no Allow-Credentials header).
+const APP_ORIGINS = new Set(["https://localhost", "capacitor://localhost"]);
+app.use("/api", (req, res, next) => {
+  if (/^\/device(\/|$)/.test(req.path)) return next();   // the child API has its own rules below (/devices is the parent API)
+  res.vary("Origin");
+  const origin = req.get("origin");
+  if (!APP_ORIGINS.has(origin)) return next();
+  res.set("Access-Control-Allow-Origin", origin);
+  res.set("Access-Control-Allow-Headers", "authorization, content-type, x-ls-client");
+  res.set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+  res.set("Access-Control-Max-Age", "600");
+  if (req.method === "OPTIONS") return res.sendStatus(204);
+  next();
+});
+const isApp = req => req.get("x-ls-client") === "app" && APP_ORIGINS.has(req.get("origin"));
+const sessionToken = req => (req.get("authorization") || "").match(/^Bearer\s+(\S+)$/i)?.[1] || cookies(req)[COOKIE];
+// Finishes a sign-in: a cookie for browsers, a token in the reply for the apps.
+function sendSession(req, res, token) {
+  if (isApp(req)) { res.set("Cache-Control", "no-store"); return res.json({ ok: true, token }); }
+  setSession(res, token); res.json({ ok: true });
+}
 async function parent(req, res, next) {
-  const t = cookies(req)[COOKIE];
+  const t = sessionToken(req);
   if (!t) throw bad("Please sign in.", 401);
   const s = await one("select f.* from sessions s join families f on f.id=s.family_id where s.token_hash=$1", [sha256(t)]);
   if (!s) throw bad("Please sign in again.", 401);
@@ -83,7 +107,7 @@ app.post("/api/auth/signup", jsonOnly, async (req, res) => {
   const fam = await one("insert into families(email, pass_hash, tz, rules) values($1,$2,$3,$4) returning id",
     [email, await hashPassword(pw), tz, JSON.stringify(normalizeRules())]);
   const t = newToken(); await q("insert into sessions(token_hash, family_id) values($1,$2)", [sha256(t), fam.id]);
-  setSession(res, t); res.json({ ok: true });
+  sendSession(req, res, t);
 });
 app.post("/api/auth/login", jsonOnly, async (req, res) => {
   const email = String(req.body.email || "").trim().toLowerCase();
@@ -92,10 +116,10 @@ app.post("/api/auth/login", jsonOnly, async (req, res) => {
   if (fam && !fam.pass_hash) throw bad("This account signs in with Google. Use “Continue with Google”, or choose “Forgot password?” to add a password.", 401);
   if (!fam || !(await checkPassword(String(req.body.password || ""), fam.pass_hash))) throw bad("Email or password is wrong.", 401);
   const t = newToken(); await q("insert into sessions(token_hash, family_id) values($1,$2)", [sha256(t), fam.id]);
-  setSession(res, t); res.json({ ok: true });
+  sendSession(req, res, t);
 });
 app.post("/api/auth/logout", async (req, res) => {
-  const t = cookies(req)[COOKIE];
+  const t = sessionToken(req);
   if (t) await q("delete from sessions where token_hash=$1", [sha256(t)]);
   res.set("Set-Cookie", `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`); res.json({ ok: true });
 });
@@ -103,26 +127,47 @@ app.post("/api/auth/logout", async (req, res) => {
 
 /* ---------- sign-in options, Google, password reset ---------- */
 const baseUrl = req => (process.env.PUBLIC_URL || `${req.protocol}://${req.get("host")}`).replace(/\/$/, "");
-async function startSession(res, familyId) {
+async function startSession(req, res, familyId) {
   const t = newToken(); await q("insert into sessions(token_hash, family_id) values($1,$2)", [sha256(t), familyId]);
-  setSession(res, t);
+  sendSession(req, res, t);
 }
 app.get("/api/auth/options", (req, res) => {
   res.json({ google: google.enabled(), reset: mail.enabled() || tg.enabled() });
 });
 
 const OAUTH_COOKIE = "ls_oauth";
+// Where Google sign-in returns to: the dashboard, or the installed app's parent mode.
+const parentPage = fromApp => (fromApp ? "/app/parent.html" : "/parent/");
+// The Android app opens Google sign-in in the phone's browser (Google blocks it inside apps). This page
+// hands the parent back to the app, by itself or with the button if the browser wants a tap first.
+function backToApp(res, params) {
+  const link = "littlescreen://auth?" + new URLSearchParams(params);
+  const href = link.replace(/&/g, "&amp;");   // URLSearchParams already encodes quotes and < >
+  res.set("Cache-Control", "no-store"); res.set("Referrer-Policy", "no-referrer");
+  res.type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Little Screen</title><link rel="stylesheet" href="/base.css"></head><body><div class="wrap gate"><div class="panel">
+<h1>${params.error ? "Sign-in didn't finish" : "You're signed in"}</h1><p class="muted">Go back to the Little Screen app to continue.</p>
+<a class="btn primary" id="back" href="${href}">Open Little Screen</a></div></div>
+<script>addEventListener("load", () => { location.href = document.getElementById("back").href; });</script></body></html>`);
+}
 app.get("/api/auth/google", (req, res) => {
-  if (!google.enabled()) return res.redirect("/parent/?auth_error=" + encodeURIComponent("Google sign-in isn't set up on this server yet."));
+  const challenge = req.query.from === "native" ? String(req.query.challenge || "") : "";
+  if (req.query.from === "native") {
+    if (!/^[\w-]{43}$/.test(challenge)) throw bad("Start Google sign-in from the Little Screen app.");
+    if (!google.enabled()) return backToApp(res, { error: "Google sign-in isn't set up on this server yet." });
+  }
+  if (!google.enabled()) return res.redirect(parentPage(req.query.from === "app") + "?auth_error=" + encodeURIComponent("Google sign-in isn't set up on this server yet."));
   const state = newToken();
   const tz = typeof req.query.tz === "string" && /^[\w/+\-]{1,60}$/.test(req.query.tz) ? req.query.tz : "UTC";
-  res.set("Set-Cookie", `${OAUTH_COOKIE}=${state}.${encodeURIComponent(tz)}; Path=/api/auth/google; HttpOnly; SameSite=Lax; Max-Age=600${PROD ? "; Secure" : ""}`);
+  res.set("Set-Cookie", `${OAUTH_COOKIE}=${state}.${encodeURIComponent(tz)}.${challenge ? "native." + challenge : req.query.from === "app" ? "app" : "web"}; Path=/api/auth/google; HttpOnly; SameSite=Lax; Max-Age=600${PROD ? "; Secure" : ""}`);
   res.redirect(google.authUrl(state));
 });
 app.get("/api/auth/google/callback", async (req, res) => {
-  const fail = msg => res.redirect("/parent/?auth_error=" + encodeURIComponent(msg));
   const clear = `${OAUTH_COOKIE}=; Path=/api/auth/google; HttpOnly; SameSite=Lax; Max-Age=0`;
-  const [state, tzEnc] = String(cookies(req)[OAUTH_COOKIE] || "").split(".");
+  const [state, tzEnc, from, challenge] = String(cookies(req)[OAUTH_COOKIE] || "").split(".");
+  const home = parentPage(from === "app");
+  const native = from === "native" && /^[\w-]{43}$/.test(challenge || "");
+  const fail = msg => native ? backToApp(res, { error: msg }) : res.redirect(home + "?auth_error=" + encodeURIComponent(msg));
   res.set("Set-Cookie", clear);
   if (req.query.error) return fail(req.query.error === "access_denied" ? "Google sign-in was cancelled." : "Google sign-in didn't complete. Try again.");
   if (!state || state !== req.query.state || !req.query.code) return fail("Google sign-in took too long or was opened in another browser. Try again.");
@@ -142,9 +187,24 @@ app.get("/api/auth/google/callback", async (req, res) => {
       [who.email, who.sub, tz, JSON.stringify(normalizeRules())]);
     isNew = true;
   }
+  if (native) {
+    // Don't sign the browser in. Give the app a one-time code, tied to the secret it made at the start.
+    const code = newToken();
+    await q("insert into login_codes(code_hash, family_id, challenge, expires_at) values($1,$2,$3, now() + interval '5 minutes')", [sha256(code), fam.id, challenge]);
+    return backToApp(res, { code });
+  }
   const t = newToken(); await q("insert into sessions(token_hash, family_id) values($1,$2)", [sha256(t), fam.id]);
   res.set("Set-Cookie", [clear, `${COOKIE}=${t}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 86400}${PROD ? "; Secure" : ""}`]);
-  res.redirect(isNew ? "/parent/#allow" : "/parent/");
+  res.redirect(isNew ? home + "#allow" : home);
+});
+
+// The app swaps the one-time code for its sign-in. Only the app that started knows the matching secret.
+app.post("/api/auth/google/exchange", jsonOnly, async (req, res) => {
+  if (limited("gcode:" + ip(req), 20, 900e3)) throw bad("Too many sign-in attempts. Wait 15 minutes.", 429);
+  const row = await one("delete from login_codes where code_hash=$1 returning family_id, challenge, expires_at > now() as fresh", [sha256(String(req.body.code || ""))]);
+  const made = crypto.createHash("sha256").update(String(req.body.verifier || "")).digest("base64url");
+  if (!row || !row.fresh || made !== row.challenge) throw bad("Google sign-in expired. Try again.");
+  await startSession(req, res, row.family_id);
 });
 
 app.post("/api/auth/forgot", jsonOnly, async (req, res) => {
@@ -173,8 +233,7 @@ app.post("/api/auth/reset", jsonOnly, async (req, res) => {
   if (!row) throw bad("This reset link has expired or was already used. Ask for a new one.");
   await q("update families set pass_hash=$2 where id=$1", [row.family_id, await hashPassword(pw)]);
   await q("delete from sessions where family_id=$1", [row.family_id]);   // sign out everywhere
-  await startSession(res, row.family_id);
-  res.json({ ok: true });
+  await startSession(req, res, row.family_id);
 });
 
 /* ---------- parent: overview ---------- */
@@ -319,6 +378,19 @@ app.post("/api/devices/pair-code", parent, async (req, res) => {
   if (!code) throw new Error("Couldn't make a code. Try again.");
   res.json({ code, expiresInMin: 15 });
 });
+// Kids mode: the parent hands over their own phone. It becomes a child device without a pairing code,
+// and the parent is signed out on it. The PIN signs them back in (see /api/device/grownup).
+app.post("/api/devices/kids-mode", parent, jsonOnly, async (req, res) => {
+  if (!req.fam.pin) throw bad("Set a device PIN first. You'll need it to come back to parent mode.");
+  const token = newToken(), id = String(req.body.deviceId || "");
+  // Use the same device entry each time, so today's watch time carries over.
+  let d = /^[0-9a-f-]{36}$/i.test(id) ? await one("update devices set token_hash=$3, last_seen=now() where id=$1 and family_id=$2 and parent_phone returning id", [id, req.fam.id, sha256(token)]) : null;
+  if (!d) d = await one("insert into devices(family_id, name, token_hash, last_seen, parent_phone) values($1,$2,$3,now(),true) returning id", [req.fam.id, "Parent's phone (kids mode)", sha256(token)]);
+  await q("delete from sessions where token_hash=$1", [sha256(sessionToken(req))]);
+  res.set("Set-Cookie", `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  res.set("Cache-Control", "no-store");
+  res.json({ deviceToken: token, deviceId: d.id });
+});
 app.patch("/api/devices/:id", parent, jsonOnly, async (req, res) => {
   const d = await one("select * from devices where id=$1 and family_id=$2", [req.params.id, req.fam.id]);
   if (!d) throw bad("Device not found.", 404);
@@ -397,7 +469,7 @@ app.get("/api/device/feed", device, async (req, res) => {
   const { rules, videos } = await buildFeed(req.fam);
   const u = usageOf(req.dev, req.fam);
   res.json({
-    v: req.fam.rules_version, deviceName: req.dev.name, hasPin: Boolean(req.fam.pin),
+    v: req.fam.rules_version, deviceName: req.dev.name, hasPin: Boolean(req.fam.pin), parentPhone: req.dev.parent_phone,
     channels: rules.whitelist.map(c => ({ id: c.id || c.handle, title: c.title, thumb: c.thumb || "" })),
     videos: videos.map(publicVideo), remaining: u.remaining, limit: u.limit
   });
@@ -446,6 +518,15 @@ app.post("/api/device/grownup", device, async (req, res) => {
   }
   await q("update devices set pin_fails=0, pin_locked_until=null where id=$1", [d.id]);
   const action = req.body.action;
+  if (action === "parent") {
+    // Leave kids mode. Never allowed on a child's own device, where the PIN only adds time or unpairs.
+    if (!d.parent_phone) throw bad("This is a child's device. Use the parent dashboard on your own phone.", 403);
+    await q("update devices set token_hash=$2 where id=$1", [d.id, sha256(newToken())]);   // ends the child sign-in
+    const t = newToken(); await q("insert into sessions(token_hash, family_id) values($1,$2)", [sha256(t), f.id]);
+    res.set("Cache-Control", "no-store");
+    if (APP_ORIGINS.has(req.get("origin"))) return res.json({ ok: true, token: t });
+    setSession(res, t); return res.json({ ok: true });
+  }
   if (action === "extra") await addExtra(d, f, parseInt(req.body.minutes, 10));
   else if (action === "unpair") await q("delete from devices where id=$1", [d.id]);
   const fresh = action === "unpair" ? null : await one("select * from devices where id=$1", [d.id]);
@@ -470,10 +551,17 @@ app.post("/api/telegram/webhook", async (req, res) => {
     } else if (u.callback_query) {
       const cq = u.callback_query, chat = String(cq.message?.chat?.id || "");
       const m = String(cq.data || "").match(/^r:(\d+):(video|channel|block|no)$/);
-      const f = m && await one("select id from families where tg_chat_id=$1", [chat]);
-      if (!f) return void tg.answer(cq.id, "This chat isn't linked any more.");
+      if (!m) return void tg.answer(cq.id, "That button isn't recognised.");
+      // Find the request first, then check its family is linked to this chat.
+      // (One Telegram chat may be linked to several parent accounts.)
+      const r = await one(`select r.family_id from requests r join families f on f.id = r.family_id
+                           where r.id=$1 and f.tg_chat_id=$2`, [parseInt(m[1], 10), chat]);
+      if (!r) {
+        const linked = await one("select 1 from families where tg_chat_id=$1", [chat]);
+        return void tg.answer(cq.id, linked ? "That request was removed or belongs to another account." : "This chat isn't linked any more.");
+      }
       try {
-        const out = await applyRequest(f.id, parseInt(m[1], 10), m[2]);
+        const out = await applyRequest(r.family_id, parseInt(m[1], 10), m[2]);
         const label = { approved: "✅ Video approved", allowed: "📺 Channel allowed", blocked: "⛔ Channel blocked", dismissed: "Dismissed" }[out.status] || out.status;
         await tg.answer(cq.id, out.already ? "Already handled" : label);
         await tg.edit(chat, cq.message.message_id, `${cq.message.text?.split("\n").slice(0, 3).map(tg.escHtml).join("\n") || ""}\n\n<b>${label}</b>`);
@@ -484,8 +572,20 @@ app.post("/api/telegram/webhook", async (req, res) => {
 
 /* ---------- static pages ---------- */
 const pub = path.join(__dirname, "..", "public");
-app.get("/", (req, res) => res.redirect("/parent/"));
+// Public site settings for the home page (APK link, source code link).
+app.get("/api/site", (req, res) => {
+  // Accepts "owner/repo" or a full GitHub address like https://github.com/owner/repo(.git)
+  const raw = String(process.env.GITHUB_REPO || "").trim().replace(/^(https?:\/\/)?(www\.)?github\.com\//i, "").replace(/\.git$/i, "").replace(/\/+$/, "");
+  const repo = /^[\w.-]+\/[\w.-]+$/.test(raw) ? raw : "";
+  const apk = process.env.APK_URL || (repo ? `https://github.com/${repo}/releases/latest/download/little-screen.apk` : "");
+  res.set("Cache-Control", "public, max-age=300");
+  res.json({ repo: repo ? `https://github.com/${repo}` : "", apk, releases: repo ? `https://github.com/${repo}/releases` : "" });
+});
+app.get("/app/sw.js", (req, res, next) => { res.set("Service-Worker-Allowed", "/app/"); res.set("Cache-Control", "no-cache"); next(); });
+// Files the app shares with the rest of the site (mobile/build-web.mjs copies the same ones into the APK).
 app.get("/app/base.css", (req, res) => res.sendFile(path.join(pub, "base.css")));
+app.get("/app/dashboard.js", (req, res) => res.sendFile(path.join(pub, "parent", "dashboard.js")));
+app.get("/app/dashboard.css", (req, res) => res.sendFile(path.join(pub, "parent", "dashboard.css")));
 app.use(express.static(pub, { extensions: ["html"], maxAge: PROD ? "1h" : 0 }));
 app.get("/healthz", async (req, res) => { await q("select 1"); res.json({ ok: true, ytKey: hasKey(), telegram: tg.enabled(), google: google.enabled(), email: mail.enabled() }); });
 

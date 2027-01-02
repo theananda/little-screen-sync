@@ -62,9 +62,17 @@ create table if not exists channel_cache (
 );
 alter table families add column if not exists google_sub text unique;
 alter table families alter column pass_hash drop not null;
+-- true for a parent's own phone in kids mode: only there can the PIN reopen the parent dashboard
+alter table devices add column if not exists parent_phone boolean not null default false;
 create table if not exists password_resets (
   token_hash text primary key,
   family_id uuid not null references families(id) on delete cascade,
+  expires_at timestamptz not null
+);
+create table if not exists login_codes (
+  code_hash text primary key,
+  family_id uuid not null references families(id) on delete cascade,
+  challenge text not null,
   expires_at timestamptz not null
 );
 create table if not exists video_cache (
@@ -81,6 +89,7 @@ export async function purge() {
   await q("delete from channel_cache where fetched_at < now() - interval '30 days'");
   await q("delete from video_cache where fetched_at < now() - interval '30 days'");
   await q("delete from pair_codes where expires_at < now()");
+  await q("delete from login_codes where expires_at < now()");
   await q("delete from password_resets where expires_at < now()");
   await q("delete from sessions where created_at < now() - interval '60 days'");
 }

@@ -29,18 +29,18 @@ createdb littlescreen
 DATABASE_URL=postgres://localhost/littlescreen YT_API_KEY=<your key> npm run dev
 ```
 
-Open <http://localhost:3000> (home page), `/parent/` (dashboard) and `/app/` (child app). The database tables are created on start.
+Open <http://localhost:3000> (home page), `/parent/` (dashboard) and `/app/` (the app: child and parent modes). The database tables are created on start.
 
 | Folder | What's inside |
 |---|---|
 | `server/` | Express API, database, YouTube cache, Google sign-in, email, Telegram |
-| `public/` | Home page, parent dashboard (`parent/`), child app (`app/`), YouTube player page (`embed.html`) |
+| `public/` | Home page, parent dashboard (`parent/`), the app (`app/`), YouTube player page (`embed.html`) |
 | `mobile/` | Capacitor wrapper for Android and iOS |
 | `docs/` | Self-hosting, mobile and maintainer guides |
 
 ## Before you open a pull request
 
-- Try the full journey: sign up → allow a channel → pair `/app/` with a code → ask for a video → approve it.
+- Try the full journey: sign up → allow a channel → open `/app/`, choose **My child** and pair it with a code → ask for a video → approve it.
 - Check the pages at phone width (about 390px) and in dark mode. Nothing should scroll sideways.
 - Keep pull requests small and focused, and describe what you tested.
 

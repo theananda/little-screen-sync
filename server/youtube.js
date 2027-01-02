@@ -59,15 +59,25 @@ function isoDur(s) {
   return (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0);
 }
 
+// Makes text safe to store: cuts on whole characters (never half an emoji),
+// drops broken characters and the null character, which PostgreSQL can't store as JSON.
+export function cleanText(s, max = 0) {
+  let t = String(s ?? "");
+  t = typeof t.toWellFormed === "function" ? t.toWellFormed() : t.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD");
+  t = t.replace(/\u0000/g, "");
+  if (max && t.length > max) t = Array.from(t).slice(0, max).join("");
+  return t;
+}
+
 export function toVideo(v) {
   return {
     id: v.id,
-    title: v.snippet?.title || "",
-    desc: (v.snippet?.description || "").slice(0, 400),
-    tags: (v.snippet?.tags || []).slice(0, 25),
+    title: cleanText(v.snippet?.title, 300),
+    desc: cleanText(v.snippet?.description, 400),
+    tags: (v.snippet?.tags || []).slice(0, 25).map(t => cleanText(t, 100)),
     channelId: v.snippet?.channelId || "",
     channelHandle: "",
-    channelTitle: v.snippet?.channelTitle || "",
+    channelTitle: cleanText(v.snippet?.channelTitle, 200),
     dur: isoDur(v.contentDetails?.duration),
     pub: v.snippet?.publishedAt || "",
     live: v.snippet?.liveBroadcastContent || "none",
@@ -97,8 +107,10 @@ export async function videoMeta(id) {
   const j = await yt("videos", { part: "snippet,contentDetails,status", id });
   if (!j.items?.[0]) throw new UserError("That video isn't available.");
   const v = toVideo(j.items[0]);
-  await q(`insert into video_cache(video_id, data, fetched_at) values($1,$2,now())
-           on conflict (video_id) do update set data=excluded.data, fetched_at=now()`, [id, v]);
+  try {
+    await q(`insert into video_cache(video_id, data, fetched_at) values($1,$2,now())
+           on conflict (video_id) do update set data=excluded.data, fetched_at=now()`, [id, JSON.stringify(v)]);
+  } catch (e) { console.warn("video cache save failed", id, e.message); }
   return v;
 }
 
@@ -116,9 +128,12 @@ export async function channelItems(ch) {
       let items = [];
       if (ids) items = ((await yt("videos", { part: "snippet,contentDetails,status", id: ids })).items || []).map(toVideo);
       items.forEach(v => { v.channelHandle = ch.handle || ""; });
-      await q(`insert into channel_cache(channel_id, info, items, fetched_at) values($1,$2,$3,now())
-               on conflict (channel_id) do update set info=excluded.info, items=excluded.items, fetched_at=now()`,
-        [ch.id, { title: ch.title, handle: ch.handle }, JSON.stringify(items)]);
+      // A saving problem must never hide a channel's videos: show them anyway and log it.
+      try {
+        await q(`insert into channel_cache(channel_id, info, items, fetched_at) values($1,$2,$3,now())
+                 on conflict (channel_id) do update set info=excluded.info, items=excluded.items, fetched_at=now()`,
+          [ch.id, JSON.stringify({ title: cleanText(ch.title), handle: ch.handle || "" }), JSON.stringify(items)]);
+      } catch (e) { console.warn("channel cache save failed", ch.id, e.message); }
       return items;
     } catch (e) {
       if (row) return row.items;   // serve stale data rather than nothing
