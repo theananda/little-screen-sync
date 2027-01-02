@@ -73,7 +73,7 @@ Schools, community groups and families can host their own copy. You need a small
 | `server/` | Express API, PostgreSQL schema, YouTube cache, Google sign-in, email, Telegram |
 | `public/` | Website (`index.html`), parent dashboard (`parent/`), the app with its child and parent modes (`app/`), player page (`embed.html`), privacy and terms |
 | `mobile/` | Capacitor wrapper for Android and iOS |
-| `docs/` | [Self-hosting](docs/SELF-HOSTING.md), [mobile apps](docs/MOBILE.md), [maintainers](docs/MAINTAINERS.md) |
+| `docs/` | [Self-hosting](docs/SELF-HOSTING.md), [mobile apps](docs/MOBILE.md), [maintainers](docs/MAINTAINERS.md), [suggested channels](docs/SUGGESTED-CHANNELS.md) |
 
 ## Development
 

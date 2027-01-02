@@ -19,3 +19,11 @@
 .pw-label{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 @media (max-width:420px){.bar .pill{display:none}#kidsMode + .lock-out span{display:none}}
 @media (max-width:340px){#app:has(#kidsMode) .brand span{display:none}}
+.ideas{border:1px solid var(--line);border-radius:14px;padding:4px 14px}
+.ideas summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center;justify-content:space-between;list-style:none}
+.ideas summary::-webkit-details-marker{display:none}
+.ideas summary::after{content:"";width:9px;height:9px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 4px 4px 0}
+.ideas[open] summary::after{transform:rotate(225deg);margin-bottom:-4px}
+.ideas > .list,.ideas > p{margin:12px 0}
+.ideas .meta b{white-space:normal}
+.ideas .meta a{color:var(--accent);display:inline-block;padding:4px 0}
