@@ -1,0 +1,19 @@
+# Secrets: never commit these
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+
+# Installed packages
+node_modules/
+
+# Built by mobile/build-web.mjs and Capacitor
+mobile/www/
+mobile/android/
+mobile/ios/
+
+# Logs and system files
+*.log
+.DS_Store

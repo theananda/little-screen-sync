@@ -347,6 +347,11 @@ document.addEventListener("visibilitychange", () => { if (document.hidden && V.n
 
 render();
 if (TOKEN) { ping(); loadFeed().catch(() => {}); }
+// In a browser, keep a saved copy of the app so it opens without internet.
+// The Android and iOS apps already have their files inside, so they don't need it.
+if ("serviceWorker" in navigator && new URL(API).origin === location.origin) {
+  navigator.serviceWorker.register("sw.js").catch(e => console.warn("Offline copy not saved:", e.message));
+}
 </script>
 </body>
 </html>
