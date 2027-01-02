@@ -28,6 +28,11 @@
 .notice{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 14px;border-radius:12px;background:var(--sunk)}
 .notice .grow{flex:1 1 200px;min-width:0}
 .sites{margin:6px 0 0;padding:0;list-style:none;font-family:ui-monospace,Menlo,monospace;font-size:.82rem}
+.who{display:grid;gap:12px;width:100%}
+.whoBtn{display:flex;align-items:center;gap:14px;width:100%;padding:16px;border-radius:16px;border:1px solid var(--line);background:var(--bg);cursor:pointer;text-align:left}
+.whoBtn:hover{border-color:var(--accent)}
+.whoBtn svg{width:36px;height:36px;color:var(--accent)}
+.whoBtn b{display:block;font-family:var(--display);font-weight:600;font-size:1.15rem}
 .pairCode{font-family:var(--display);font-size:2rem;letter-spacing:.3em;text-align:center;font-variant-numeric:tabular-nums}
 @media (max-width:560px){.search{order:3;flex-basis:100%}.bar .wrap{flex-wrap:wrap}.up{grid-template-columns:130px minmax(0,1fr)}}
 </style>
@@ -38,7 +43,9 @@
 <script src="config.js"></script>
 <script>
 "use strict";
-/* Little Screen child app.
+/* Little Screen app. The first screen asks who uses the device:
+   - "My child" pairs it and shows only approved videos (this file).
+   - "Me, a parent" opens parent.html, which runs the same dashboard as /parent/.
    App Store / YouTube policy notes:
    - The YouTube player is shown as-is inside our own embed page: nothing is drawn over it,
      no links in it are hidden or disabled, and native full screen is left on.
@@ -61,6 +68,8 @@ function toast(m) { const t = $("#toast"); t.textContent = m; t.hidden = false; 
 
 const ICON = {
   logo: `<svg viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="5" width="28" height="20" rx="6" fill="var(--accent)"/><path d="M13 10.5v9l7.5-4.5z" fill="var(--accent-ink)"/><rect x="10" y="27" width="12" height="2.5" rx="1.25" fill="var(--sun)"/></svg>`,
+  play: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="4"/><path d="M10 8.5v5l4.5-2.5zM9 21h6"/></svg>`,
+  parent: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>`,
   lock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`,
   tv: `<svg viewBox="0 0 88 88" aria-hidden="true"><rect x="10" y="20" width="68" height="46" rx="12" fill="var(--sunk)" stroke="var(--line)" stroke-width="3"/><circle cx="34" cy="42" r="4" fill="var(--muted)"/><circle cx="54" cy="42" r="4" fill="var(--muted)"/><path d="M36 54q8 5 16 0" stroke="var(--muted)" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M34 12l10 8 10-8" stroke="var(--accent)" stroke-width="3" fill="none" stroke-linecap="round"/></svg>`
 };
@@ -82,7 +91,10 @@ async function api(method, path, body) {
 /* ---------- state ---------- */
 let FEED = store.get("feed");          // {v, channels, videos, remaining, limit, hasPin, deviceName}
 let offline = false;
-let V = { name: TOKEN ? "home" : "pair" };
+// MODE is null (not chosen yet), "child" or "parent". Devices paired before this existed are "child".
+let MODE = TOKEN ? "child" : store.get("mode");
+let V = { name: TOKEN ? "home" : MODE === "child" ? "pair" : "who" };
+function setMode(m) { MODE = m; m ? store.set("mode", m) : store.del("mode"); }
 function go(view) { V = view; render(); window.scrollTo(0, 0); }
 
 async function loadFeed() {
@@ -127,35 +139,53 @@ function barHTML(search = true) {
 /* ---------- render ---------- */
 function render() {
   const app = $("#app");
-  if (!TOKEN && V.name !== "pair") V = { name: "pair" };
+  if (!TOKEN && !["pair", "who"].includes(V.name)) V = { name: "pair" };
   if (FEED?.remaining === 0 && ["home", "channel", "watch"].includes(V.name)) V = { name: "timeup" };
-  const views = { pair: pairHTML, home: homeHTML, channel: homeHTML, watch: watchHTML, timeup: timeupHTML, grownup: gateHTML, panel: panelHTML };
+  const views = { who: whoHTML, pair: pairHTML, home: homeHTML, channel: homeHTML, watch: watchHTML, timeup: timeupHTML, grownup: gateHTML, panel: panelHTML };
   app.innerHTML = (views[V.name] || homeHTML)();
   (after[V.name] || (() => {}))();
 }
 const after = {};
+
+/* ---------- who uses this device? ---------- */
+function whoHTML() {
+  return `<div class="wrap gate"><div class="panel">
+    <div style="width:64px">${ICON.logo}</div>
+    <h1>Who uses this device?</h1>
+    <div class="who">
+      <button class="whoBtn" data-who="child">${ICON.play}<span><b>My child</b><span class="muted small">Watch videos from the channels you allow.</span></span></button>
+      <button class="whoBtn" data-who="parent">${ICON.parent}<span><b>Me, a parent</b><span class="muted small">Choose channels, answer requests and set limits.</span></span></button>
+    </div>
+  </div></div>`;
+}
+after.who = () => $$("[data-who]").forEach(b => b.onclick = () => {
+  setMode(b.dataset.who);
+  if (MODE === "parent") location.replace("./parent.html"); else go({ name: "pair" });
+});
 
 /* ---------- pair ---------- */
 function pairHTML() {
   return `<div class="wrap gate"><div class="panel">
     <div style="width:64px">${ICON.logo}</div>
     <h1>Set up Little Screen</h1>
-    <p class="muted">A grown-up opens the Little Screen parent dashboard, goes to <b>Devices</b>, and taps <b>Get a pairing code</b>.</p>
+    <p class="muted">On your own phone, open Little Screen and choose <b>Me, a parent</b>. Go to <b>Devices</b> and tap <b>Get a pairing code</b>.</p>
     <form id="pairForm" class="field" style="gap:12px;width:100%;text-align:left">
       <div class="field"><label for="pcode">Pairing code</label><input id="pcode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456" class="pairCode" required></div>
       <div class="field"><label for="pname">Name this device</label><input id="pname" type="text" maxlength="40" placeholder="e.g. Mia's iPad"></div>
       <div id="pairMsg"></div>
       <button class="btn primary">Pair this device</button>
     </form>
+    <button class="btn ghost sm" id="pairBack">Back</button>
     <p class="small muted">Server: <code>${esc(new URL(API).host)}</code></p>
   </div></div>`;
 }
 after.pair = () => {
+  $("#pairBack").onclick = () => { setMode(null); go({ name: "who" }); };
   $("#pairForm").onsubmit = async e => {
     e.preventDefault(); const btn = e.target.querySelector("button"); btn.disabled = true;
     try {
       const r = await api("POST", "/api/device/pair", { code: $("#pcode").value, name: $("#pname").value });
-      TOKEN = r.token; store.set("token", TOKEN); FEED = null;
+      TOKEN = r.token; store.set("token", TOKEN); setMode("child"); FEED = null;
       go({ name: "home" }); toast("Paired! Loading your videos…");
     } catch (err) { $("#pairMsg").innerHTML = `<div class="msg bad">${esc(err.message)}</div>`; btn.disabled = false; }
   };
@@ -316,7 +346,7 @@ function panelHTML() {
       ${r == null ? "" : `<div class="row"><button class="btn" data-extra="15">+15 min</button><button class="btn" data-extra="30">+30 min</button><button class="btn" data-extra="60">+1 hour</button></div>`}
     </div>
     <div class="panel"><h2>Channels and rules</h2>
-      <p class="muted small">Change channels, answer requests and set limits from the parent dashboard on your own phone or computer:</p>
+      <p class="muted small">Change channels, answer requests and set limits on your own phone: open Little Screen and choose <b>Me, a parent</b>, or use a browser:</p>
       <p><code>${esc(API)}/parent/</code></p>
     </div>
     <div class="panel"><h2>This device</h2><p class="muted small">Paired as <b>${esc(FEED?.deviceName || "this device")}</b>.</p>
@@ -345,7 +375,7 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("visibilitychange", () => { if (document.hidden && V.name === "panel") { gatePin = ""; go({ name: "home" }); } });
 
-render();
+if (MODE === "parent") location.replace("./parent.html"); else render();
 if (TOKEN) { ping(); loadFeed().catch(() => {}); }
 </script>
 </body>

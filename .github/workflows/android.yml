@@ -1,6 +1,6 @@
 # Builds the Little Screen Android app on GitHub's servers.
 #
-#  • Push to main (child app or mobile files changed), or run it by hand from the Actions tab:
+#  • Push to main (app, dashboard or mobile files changed), or run it by hand from the Actions tab:
 #      → "little-screen-test-apk" artifact (a test build; download it from the run page)
 #  • Push a version tag such as v2.1.0 (runs via release.yml):
 #      → a signed little-screen.apk (+ .aab for Google Play) published on the Releases page.
@@ -14,7 +14,7 @@ on:
   workflow_call:        # used by release.yml when a v* tag is pushed
   push:
     branches: [main]
-    paths: ["public/app/**", "public/base.css", "mobile/**", ".github/workflows/android.yml"]
+    paths: ["public/app/**", "public/base.css", "public/parent/dashboard.*", "mobile/**", ".github/workflows/android.yml"]
 
 permissions:
   contents: write   # needed to publish releases

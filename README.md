@@ -41,7 +41,11 @@ Little Screen is a calm video app for children. A parent picks the YouTube chann
 | **Windows / Mac / Linux** | Open the same address in Chrome or Edge → **Install app** icon in the address bar. On a Mac in Safari: **File → Add to Dock**. |
 | **Chromebook** | Open it in Chrome → **Install app**. |
 
-Then, in the [parent dashboard](https://kids.springsprouts.net/parent/), go to **Devices → Get a pairing code** and type the code on the child's device. The [website](https://kids.springsprouts.net) has a step-by-step guide for parents.
+The app asks who uses the device:
+
+- **On your own phone,** choose **Me, a parent** and sign in. You can also use the [parent dashboard](https://kids.springsprouts.net/parent/) in any browser.
+- **On your child's device,** choose **My child** and type the code from **Devices → Get a pairing code**.
+The [website](https://kids.springsprouts.net) has a step-by-step guide for parents.
 
 > **Tip:** Little Screen works best as the only way to watch. Remove the YouTube app and block other browsers with Screen Time (iPhone, iPad) or Family Link (Android).
 
@@ -67,7 +71,7 @@ Schools, community groups and families can host their own copy. You need a small
 | Folder | Contents |
 |---|---|
 | `server/` | Express API, PostgreSQL schema, YouTube cache, Google sign-in, email, Telegram |
-| `public/` | Website (`index.html`), parent dashboard (`parent/`), child app (`app/`), player page (`embed.html`), privacy and terms |
+| `public/` | Website (`index.html`), parent dashboard (`parent/`), the app with its child and parent modes (`app/`), player page (`embed.html`), privacy and terms |
 | `mobile/` | Capacitor wrapper for Android and iOS |
 | `docs/` | [Self-hosting](docs/SELF-HOSTING.md), [mobile apps](docs/MOBILE.md), [maintainers](docs/MAINTAINERS.md) |
 

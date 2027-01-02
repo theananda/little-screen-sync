@@ -1,7 +1,7 @@
-// Little Screen service worker: makes the child app installable and lets it open offline.
+// Little Screen service worker: makes the app installable and lets it open offline.
 // Only the app's own files are cached. Server data (/api/...) and the video player always go to the network.
-const CACHE = "ls-app-v1";
-const SHELL = ["./", "./index.html", "./base.css", "./config.js", "./manifest.json", "./icon.svg", "/icons/icon-192.png", "/icons/apple-touch-icon.png"];
+const CACHE = "ls-app-v2";
+const SHELL = ["./", "./index.html", "./parent.html", "./dashboard.js", "./dashboard.css", "./base.css", "./config.js", "./manifest.json", "./icon.svg", "/icons/icon-192.png", "/icons/apple-touch-icon.png"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
