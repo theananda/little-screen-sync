@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Little Screen</title>
+<meta name="theme-color" content="#1f8a5b">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+<!-- Parent mode of the Little Screen app. The dashboard itself is ../parent/dashboard.js. -->
+<div id="app"></div>
+<div id="toast" role="status" hidden></div>
+<script>
+window.LS_APP = true;
+// A device that's paired for a child never opens the dashboard here.
+try { if (JSON.parse(localStorage.getItem("ls.token"))) { window.LS_APP = "child"; location.replace("./index.html"); } else localStorage.setItem("ls.mode", '"parent"'); } catch {}
+</script>
+<script src="config.js"></script>
+<script src="dashboard.js"></script>
+</body>
+</html>

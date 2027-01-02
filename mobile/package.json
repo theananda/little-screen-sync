@@ -2,7 +2,7 @@
   "name": "little-screen-mobile",
   "version": "2.0.0",
   "private": true,
-  "description": "iOS and Android packaging for the Little Screen child app",
+  "description": "iOS and Android packaging for the Little Screen app (child and parent modes)",
   "scripts": {
     "build:web": "node build-web.mjs",
     "add:ios": "npx cap add ios",

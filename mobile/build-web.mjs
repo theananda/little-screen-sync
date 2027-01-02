@@ -1,4 +1,4 @@
-// Copies the child app into ./www and points it at your Railway server.
+// Copies the app (child and parent modes) into ./www and points it at your Railway server.
 // Usage: LS_API=https://your-app.up.railway.app npm run sync
 import fs from "node:fs";
 import path from "node:path";
@@ -15,5 +15,6 @@ if (!/^https:\/\/[\w.-]+(:\d+)?$/.test(api)) {
 fs.rmSync(out, { recursive: true, force: true });
 fs.cpSync(src, out, { recursive: true });
 fs.copyFileSync(path.join(here, "..", "public", "base.css"), path.join(out, "base.css"));
+for (const f of ["dashboard.js", "dashboard.css"]) fs.copyFileSync(path.join(here, "..", "public", "parent", f), path.join(out, f));
 fs.writeFileSync(path.join(out, "config.js"), `window.LS_API = ${JSON.stringify(api)};\n`);
 console.log(`Built www/ for ${api}`);

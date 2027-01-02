@@ -1,6 +1,21 @@
 # Android and iOS apps
 
-The child app (`public/app/`) is packaged with [Capacitor](https://capacitorjs.com) in `mobile/`. The app's files are bundled inside it; videos play through `https://<your server>/embed.html`, because YouTube requires a real web address for its embedded player.
+The Little Screen app (`public/app/`) is packaged with [Capacitor](https://capacitorjs.com) in `mobile/`. The app's files are bundled inside it; videos play through `https://<your server>/embed.html`, because YouTube requires a real web address for its embedded player.
+
+## One app, two modes
+
+On first open the app asks **Who uses this device?**
+
+| Choice | What opens | Sign-in |
+|---|---|---|
+| **My child** | `public/app/index.html`: pairing, then approved videos only | Device token from the pairing code |
+| **Me, a parent** | `public/app/parent.html`: the same dashboard as `/parent/` | Email and password |
+
+- The dashboard code lives once, in `public/parent/dashboard.js` and `dashboard.css`. The server and `build-web.mjs` hand the same files to the app.
+- In a browser, parents stay signed in with a cookie. The Android and iOS apps run from `https://localhost` / `capacitor://localhost`, where that cookie isn't sent, so the server gives them a token instead. Only those two addresses may use it (`APP_ORIGINS` in `server/index.js`).
+- "Continue with Google" isn't in the APK yet, because Google blocks sign-in inside app web views. Parents who use Google can create a password with **Forgot password?**
+- A paired device never opens the dashboard in the app. To change a device's mode, unpair it (child) or sign out (parent).
+- Devices paired before this version stay paired.
 
 ## Android APK (automatic, no computer needed)
 
@@ -8,7 +23,7 @@ GitHub Actions builds Android for you (`.github/workflows/android.yml`):
 
 | When | What you get |
 |---|---|
-| A push to `main` that changes `public/app/`, `public/base.css` or `mobile/`, or **Actions → Build Android app → Run workflow** | A test APK under the run's **Artifacts** |
+| A push to `main` that changes `public/app/`, `public/base.css`, `public/parent/dashboard.*` or `mobile/`, or **Actions → Build Android app → Run workflow** | A test APK under the run's **Artifacts** |
 | A version tag like `v2.1.0` (`release.yml`) | A signed `little-screen.apk` and `little-screen.aab` on the **Releases** page |
 
 The website's **Download for Android** button links to `releases/latest/download/little-screen.apk`, so it always serves the newest release. Set the server variable `GITHUB_REPO` to turn it on.
