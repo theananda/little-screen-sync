@@ -269,7 +269,70 @@ async function tabRequests(body) {
 }
 
 /* ---------- channels ---------- */
-const SUGGEST = ["@khanacademy", "@scishowkids", "@crashcoursekids", "@natgeokids", "@numberblocks", "@pbskids"];
+// Ideas by interest: [channel id, name, age, what it's about]. Ids rather than names, so a copycat channel
+// can't take a suggestion's place. How they were chosen, and where from: docs/SUGGESTED-CHANNELS.md
+const SUGGEST = [
+  ["little", "ABCs and 123s", [
+    ["UCG2CL6EUjG8TVT1Tpl9nJdg", "Ms Rachel", "2+", "First words, songs and movement"],
+    ["UC2ri4rEb8abnNwXvTjg5ARw", "Khan Academy Kids", "2+", "Stories, letters and numbers"],
+    ["UC_qs3c0ehDvZkbiEbOj6Drg", "Alphablocks", "2+", "Letter sounds and first reading"],
+    ["UCPlwvN0w4qFSP1FllALB92w", "Numberblocks", "", "Counting and early maths"]
+  ]],
+  ["songs", "Songs", [
+    ["UCJkWoS4RsldA1coEIot5yDA", "Mother Goose Club", "2–4", "Nursery rhymes"],
+    ["UCe1VpF4wS_kdcjyTRSXBcnQ", "The Singing Walrus", "2–4", "Simple learning songs"],
+    ["UC56cowXhoqRWHeqfSJkIQaA", "Bounce Patrol", "2–4", "Sing and move along"]
+  ]],
+  ["science", "Science", [
+    ["UCRFIPG2u1DxKLNuE3y2SjHA", "SciShow Kids", "5–10", "Answers to “why?” questions"],
+    ["UCgppk8qs5kcgtjaDi0mAzjw", "Socratica Kids", "2–10", "Reading, counting and science"],
+    ["UCKCsVSA5THlkHbnkZTPm6-g", "Learn Bright", "5–10", "School subjects made simple"],
+    ["UCONtPx56PSebXJOxbFv-2jQ", "Crash Course Kids", "8–10", "Primary school science"]
+  ]],
+  ["animals", "Animals", [
+    ["UC97bMqA6HrUEw-yNqssyBrQ", "Leo the Wildlife Ranger", "2–4", "Cartoon wildlife adventures"],
+    ["UCxEmDFo1yUbbxjEb9RjitVA", "Wild Kratts", "5–7", "Animal powers and habitats"],
+    ["UCofXFskZSRZV7ehHPhOlfiA", "Dodo Kids", "5–7", "Kind animal stories"],
+    ["UCXVCgDuD_QCkI7gTKU7-tpg", "Nat Geo Kids", "5–10", "Animal facts and nature"]
+  ]],
+  ["art", "Art and crafts", [
+    ["UCN9v30nSomM-W1vVv3n-ULA", "Kylee Makes It", "2–7", "First art projects"],
+    ["UC3hGM2kxOs8vRYCcvfH6vuw", "Mister Maker", "5–7", "Quick craft ideas"],
+    ["UC5XMF3Inoi8R9nSI8ChOsdQ", "Art for Kids Hub", "5–10", "Step-by-step drawing"],
+    ["UCjjRFKvjpU1L1eDmfBWcqig", "Red Ted Art", "8–10", "Paper crafts to follow"]
+  ]],
+  ["stories", "Stories and shows", [
+    ["UCnBdzaRy-Ky9Vh54XJlFz1Q", "Storyline Online", "4+", "Actors read picture books"],
+    ["UCvdUKabPUkx6p-zYlrxmJJw", "The StoryTime Family", "", "Books read aloud by theme"],
+    ["UCrNnk0wFBnCS1awGjq_ijGQ", "PBS KIDS", "", "Daniel Tiger, Wild Kratts and more"]
+  ]],
+  ["move", "Yoga and dance", [
+    ["UC5uIZ2KOZZeQDQo_Gsi_qbQ", "Cosmic Kids Yoga", "2–4", "Yoga told as stories"],
+    ["UC2YBT7HYqCbbvzu3kKZ3wnw", "GoNoodle", "5–7", "Dance and stretch breaks"]
+  ]],
+  ["trucks", "Trucks and farms", [
+    ["UChULBXQf9VDYAi3vRLu_U-w", "Gecko's Garage", "2–4", "Meet different vehicles"],
+    ["UCslJxr8-nmxGaobFGGTFDbA", "TwentyTrucks", "2–4", "Songs about trucks"],
+    ["UCURKSCTqhNYQpJU6tyINiSA", "Tractor Ted", "2–4", "Farm life and machines"]
+  ]],
+  ["older", "Curious older kids", [
+    ["UCeiYXex_fwgYDonaTcSIk6w", "MinuteEarth", "8–10", "Short films about our planet"],
+    ["UCtgUyLVqgkbkVgVZTHMkECQ", "Mission Unstoppable", "8–10", "Women working in science"],
+    ["UCsooa4yRKGN_zEE8iknghZA", "TED-Ed", "9+", "Animated lessons on big questions"]
+  ]]
+];
+let suggestTab = "little", suggestOpen = null;
+function suggestHTML(rules) {
+  const open = suggestOpen ?? !rules.whitelist.length;   // open by default only until the first channel is added
+  const list = SUGGEST.find(s => s[0] === suggestTab)[2];
+  const has = (l, id) => rules[l].some(c => c.id === id);
+  return `<details class="ideas" id="ideas" ${open ? "open" : ""}><summary>Ideas by interest</summary>
+    <div class="tags" role="group" aria-label="Interests">${SUGGEST.map(([k, l]) => `<button type="button" class="btn sm ${k === suggestTab ? "primary" : ""}" aria-pressed="${k === suggestTab}" data-interest="${k}">${l}</button>`).join("")}</div>
+    <div class="list">${list.map(([id, name, age, about]) => `<div class="item"><div class="meta"><b>${esc(name)}</b><span class="muted small">${age ? `Age ${age} · ` : ""}${esc(about)}</span>
+      <a class="small" href="https://www.youtube.com/channel/${id}" target="_blank" rel="noopener" aria-label="Look at ${esc(name)} on YouTube">Look first</a></div>
+      ${has("whitelist", id) ? `<span class="pill ok">Allowed</span>` : has("blacklist", id) ? `<span class="pill">Blocked</span>` : `<button type="button" class="btn sm" data-sugg="${id}" aria-label="Allow ${esc(name)}">Allow</button>`}</div>`).join("")}</div>
+    <p class="muted small">Picked from lists by Common Sense Media, WeAreTeachers and Care.com, who aren't connected to Little Screen. Channels change, so watch a few videos before you allow one.</p></details>`;
+}
 async function tabChannels(list) {
   const allow = list === "whitelist", rules = ME.rules, items = rules[list];
   const body = $("#tabBody");
@@ -278,7 +341,7 @@ async function tabChannels(list) {
     ${allow ? `<div id="preview" class="msg small">Checking what your child sees…</div>` : ""}
     <form id="chForm" class="row"><input id="chIn" type="text" placeholder="@handle, channel link, or any video link from it" aria-label="Channel"><button class="btn ${allow ? "primary" : "danger"}">${allow ? "Allow channel" : "Block channel"}</button></form>
     <div id="chMsg"></div>
-    ${allow ? `<div><p class="small muted" style="margin-bottom:6px">Ideas to start with:</p><div class="tags">${SUGGEST.filter(h => !rules.whitelist.some(c => c.handle === h)).map(h => `<button class="btn sm" data-sugg="${h}">+ ${h}</button>`).join("")}</div></div>` : ""}
+    ${allow ? suggestHTML(rules) : ""}
     <div class="list">${items.length ? items.map(c => `<div class="item"><div class="av">${c.thumb ? `<img src="${esc(c.thumb)}" alt="">` : initial(c.title)}</div>
       <div class="meta"><b>${esc(c.title)}</b><span class="muted small">${esc(c.handle || c.id)}</span></div>
       <button class="btn sm" data-del="${esc(c.id || c.handle)}">Remove</button></div>`).join("") : `<p class="muted">None yet.</p>`}</div>
@@ -289,7 +352,16 @@ async function tabChannels(list) {
     catch (e) { m.innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
   };
   $("#chForm").onsubmit = e => { e.preventDefault(); add($("#chIn").value); };
-  $$("[data-sugg]").forEach(b => b.onclick = () => add(b.dataset.sugg));
+  const wireIdeas = () => {
+    $("#ideas")?.addEventListener("toggle", e => { suggestOpen = e.currentTarget.open; });
+    $$("[data-interest]").forEach(b => b.onclick = () => { suggestTab = b.dataset.interest; suggestOpen = true; const y = window.scrollY; $("#ideas").outerHTML = suggestHTML(rules); wireIdeas(); window.scrollTo(0, y); $(`[data-interest="${suggestTab}"]`)?.focus({ preventScroll: true }); });
+    $$("[data-sugg]").forEach(b => b.onclick = async () => {
+      b.disabled = true; b.textContent = "Adding…";
+      try { const r = await api("POST", "/api/rules/channels", { input: b.dataset.sugg, list }); suggestOpen = true; toast(`Allowed: ${r.channel.title}`); await refreshMe(); const y = window.scrollY; render(); window.scrollTo(0, y); }
+      catch (e) { toast(e.message); b.disabled = false; b.textContent = "Allow"; }
+    });
+  };
+  wireIdeas();
   $$("[data-del]").forEach(b => b.onclick = async () => { await api("DELETE", "/api/rules/channels", { list, key: b.dataset.del }); await refreshMe(); render(); });
   if (allow && items.length) {
     try { const p = await api("GET", "/api/preview"); const el = $("#preview"); if (el) el.innerHTML = `Your child can choose from <b>${p.count}</b> videos right now.${p.failed.length ? ` <span style="color:var(--danger)">Some channels didn't load: ${esc(p.failed[0])}</span>` : ""}`; }
