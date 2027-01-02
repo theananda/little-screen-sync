@@ -69,6 +69,12 @@ create table if not exists password_resets (
   family_id uuid not null references families(id) on delete cascade,
   expires_at timestamptz not null
 );
+create table if not exists login_codes (
+  code_hash text primary key,
+  family_id uuid not null references families(id) on delete cascade,
+  challenge text not null,
+  expires_at timestamptz not null
+);
 create table if not exists video_cache (
   video_id text primary key,
   data jsonb not null,
@@ -83,6 +89,7 @@ export async function purge() {
   await q("delete from channel_cache where fetched_at < now() - interval '30 days'");
   await q("delete from video_cache where fetched_at < now() - interval '30 days'");
   await q("delete from pair_codes where expires_at < now()");
+  await q("delete from login_codes where expires_at < now()");
   await q("delete from password_resets where expires_at < now()");
   await q("delete from sessions where created_at < now() - interval '60 days'");
 }

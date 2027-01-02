@@ -11,5 +11,8 @@
   },
   "android": {
     "allowMixedContent": false
+  },
+  "plugins": {
+    "App": { "disableBackButtonHandler": true }
   }
 }

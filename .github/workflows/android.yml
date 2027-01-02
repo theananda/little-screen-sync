@@ -52,7 +52,7 @@ jobs:
         run: |
           npm install
           npm run build:web
-          npx cap add android
+          npm run add:android
           npm run assets
           npx cap sync android
 

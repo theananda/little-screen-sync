@@ -1,6 +1,7 @@
 import "./env.js";   // must stay first: tidies PUBLIC_URL before other modules read it
 import express from "express";
 import path from "node:path";
+import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { q, one, migrate, purge, pool } from "./db.js";
 import { normalizeRules, parseInput, looksLikeSite, verdict, publicVideo, inList } from "./rules.js";
@@ -137,18 +138,36 @@ app.get("/api/auth/options", (req, res) => {
 const OAUTH_COOKIE = "ls_oauth";
 // Where Google sign-in returns to: the dashboard, or the installed app's parent mode.
 const parentPage = fromApp => (fromApp ? "/app/parent.html" : "/parent/");
+// The Android app opens Google sign-in in the phone's browser (Google blocks it inside apps). This page
+// hands the parent back to the app, by itself or with the button if the browser wants a tap first.
+function backToApp(res, params) {
+  const link = "littlescreen://auth?" + new URLSearchParams(params);
+  const href = link.replace(/&/g, "&amp;");   // URLSearchParams already encodes quotes and < >
+  res.set("Cache-Control", "no-store"); res.set("Referrer-Policy", "no-referrer");
+  res.type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Little Screen</title><link rel="stylesheet" href="/base.css"></head><body><div class="wrap gate"><div class="panel">
+<h1>${params.error ? "Sign-in didn't finish" : "You're signed in"}</h1><p class="muted">Go back to the Little Screen app to continue.</p>
+<a class="btn primary" id="back" href="${href}">Open Little Screen</a></div></div>
+<script>addEventListener("load", () => { location.href = document.getElementById("back").href; });</script></body></html>`);
+}
 app.get("/api/auth/google", (req, res) => {
+  const challenge = req.query.from === "native" ? String(req.query.challenge || "") : "";
+  if (req.query.from === "native") {
+    if (!/^[\w-]{43}$/.test(challenge)) throw bad("Start Google sign-in from the Little Screen app.");
+    if (!google.enabled()) return backToApp(res, { error: "Google sign-in isn't set up on this server yet." });
+  }
   if (!google.enabled()) return res.redirect(parentPage(req.query.from === "app") + "?auth_error=" + encodeURIComponent("Google sign-in isn't set up on this server yet."));
   const state = newToken();
   const tz = typeof req.query.tz === "string" && /^[\w/+\-]{1,60}$/.test(req.query.tz) ? req.query.tz : "UTC";
-  res.set("Set-Cookie", `${OAUTH_COOKIE}=${state}.${encodeURIComponent(tz)}.${req.query.from === "app" ? "app" : "web"}; Path=/api/auth/google; HttpOnly; SameSite=Lax; Max-Age=600${PROD ? "; Secure" : ""}`);
+  res.set("Set-Cookie", `${OAUTH_COOKIE}=${state}.${encodeURIComponent(tz)}.${challenge ? "native." + challenge : req.query.from === "app" ? "app" : "web"}; Path=/api/auth/google; HttpOnly; SameSite=Lax; Max-Age=600${PROD ? "; Secure" : ""}`);
   res.redirect(google.authUrl(state));
 });
 app.get("/api/auth/google/callback", async (req, res) => {
   const clear = `${OAUTH_COOKIE}=; Path=/api/auth/google; HttpOnly; SameSite=Lax; Max-Age=0`;
-  const [state, tzEnc, from] = String(cookies(req)[OAUTH_COOKIE] || "").split(".");
+  const [state, tzEnc, from, challenge] = String(cookies(req)[OAUTH_COOKIE] || "").split(".");
   const home = parentPage(from === "app");
-  const fail = msg => res.redirect(home + "?auth_error=" + encodeURIComponent(msg));
+  const native = from === "native" && /^[\w-]{43}$/.test(challenge || "");
+  const fail = msg => native ? backToApp(res, { error: msg }) : res.redirect(home + "?auth_error=" + encodeURIComponent(msg));
   res.set("Set-Cookie", clear);
   if (req.query.error) return fail(req.query.error === "access_denied" ? "Google sign-in was cancelled." : "Google sign-in didn't complete. Try again.");
   if (!state || state !== req.query.state || !req.query.code) return fail("Google sign-in took too long or was opened in another browser. Try again.");
@@ -168,9 +187,24 @@ app.get("/api/auth/google/callback", async (req, res) => {
       [who.email, who.sub, tz, JSON.stringify(normalizeRules())]);
     isNew = true;
   }
+  if (native) {
+    // Don't sign the browser in. Give the app a one-time code, tied to the secret it made at the start.
+    const code = newToken();
+    await q("insert into login_codes(code_hash, family_id, challenge, expires_at) values($1,$2,$3, now() + interval '5 minutes')", [sha256(code), fam.id, challenge]);
+    return backToApp(res, { code });
+  }
   const t = newToken(); await q("insert into sessions(token_hash, family_id) values($1,$2)", [sha256(t), fam.id]);
   res.set("Set-Cookie", [clear, `${COOKIE}=${t}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 86400}${PROD ? "; Secure" : ""}`]);
   res.redirect(isNew ? home + "#allow" : home);
+});
+
+// The app swaps the one-time code for its sign-in. Only the app that started knows the matching secret.
+app.post("/api/auth/google/exchange", jsonOnly, async (req, res) => {
+  if (limited("gcode:" + ip(req), 20, 900e3)) throw bad("Too many sign-in attempts. Wait 15 minutes.", 429);
+  const row = await one("delete from login_codes where code_hash=$1 returning family_id, challenge, expires_at > now() as fresh", [sha256(String(req.body.code || ""))]);
+  const made = crypto.createHash("sha256").update(String(req.body.verifier || "")).digest("base64url");
+  if (!row || !row.fresh || made !== row.challenge) throw bad("Google sign-in expired. Try again.");
+  await startSession(req, res, row.family_id);
 });
 
 app.post("/api/auth/forgot", jsonOnly, async (req, res) => {

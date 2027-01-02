@@ -6,7 +6,7 @@
   "scripts": {
     "build:web": "node build-web.mjs",
     "add:ios": "npx cap add ios",
-    "add:android": "npx cap add android",
+    "add:android": "npx cap add android && node android-links.mjs",
     "sync": "node build-web.mjs && npx cap sync",
     "open:ios": "npx cap open ios",
     "open:android": "npx cap open android",
@@ -14,6 +14,8 @@
   },
   "dependencies": {
     "@capacitor/android": "8.5.3",
+    "@capacitor/app": "8.1.3",
+    "@capacitor/browser": "8.0.6",
     "@capacitor/core": "8.5.3",
     "@capacitor/ios": "8.5.3"
   },

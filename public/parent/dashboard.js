@@ -35,6 +35,32 @@ async function api(method, path, body) {
 const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="5" width="28" height="20" rx="6" fill="var(--accent)"/><path d="M13 10.5v9l7.5-4.5z" fill="var(--accent-ink)"/><rect x="10" y="27" width="12" height="2.5" rx="1.25" fill="var(--sun)"/></svg>`;
 const OUT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h11"/></svg>`;
 
+/* Google sign-in in the Android app. Google blocks its page inside apps, so it opens in the phone's
+   browser, which returns to littlescreen://auth with a one-time code. The verifier never leaves this
+   app until the swap, so a code picked up by another app is useless. */
+const CAP = window.Capacitor;
+const GOOGLE_NATIVE = Boolean(NATIVE && CAP?.getPlatform?.() === "android" && CAP.Plugins?.App && CAP.Plugins?.Browser);
+const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+async function startGoogle() {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+  localStorage.setItem("ls.googleVerifier", verifier);   // kept in storage because Android may close the app meanwhile
+  await CAP.Plugins.Browser.open({ url: `${API}/api/auth/google?from=native&challenge=${challenge}&tz=${encodeURIComponent(tz())}` });
+}
+async function finishGoogle(link) {
+  let u; try { u = new URL(link); } catch { return; }
+  const verifier = localStorage.getItem("ls.googleVerifier");
+  if (u.protocol !== "littlescreen:" || !verifier) return;   // not ours, or already used
+  localStorage.removeItem("ls.googleVerifier");
+  authMode = "login"; authNote = "";
+  try {
+    if (u.searchParams.get("error")) throw new Error(u.searchParams.get("error").slice(0, 200));
+    await api("POST", "/api/auth/google/exchange", { code: u.searchParams.get("code") || "", verifier });
+  } catch (e) { authNote = e.message; }
+  await boot();
+  if (ME && !ME.rules.whitelist.length) { TAB = "allow"; render(); }   // new account: start with channels
+}
+
 const EXT = IN_APP ? 'target="_blank" rel="noopener"' : "";
 
 let ME = undefined, TAB = location.hash.slice(1) || "requests", authMode = "login";
@@ -103,6 +129,7 @@ function authHTML() {
   return `<div class="wrap auth"><div class="panel">
     ${head(signup ? "Create a parent account" : "Parent sign in", signup ? "Manage what your children can watch from any phone or computer." : "Manage channels, requests and devices.")}
     ${note}
+    ${OPTS.google && GOOGLE_NATIVE ? `<button type="button" class="btn google" id="googleBtn">${GOOGLE_G}<span>Continue with Google</span></button><div class="or">or use email</div>` : ""}
     ${OPTS.google && !NATIVE ? `<a class="btn google" href="/api/auth/google?tz=${encodeURIComponent(tz())}${IN_APP ? "&from=app" : ""}">${GOOGLE_G}<span>Continue with Google</span></a><div class="or">or use email</div>` : ""}
     <form id="authForm" class="field" style="gap:12px" novalidate>
       <div class="field"><label for="em">Email</label><input id="em" type="email" autocomplete="email" required></div>
@@ -111,12 +138,13 @@ function authHTML() {
       <div id="authMsg"></div>
       <button class="btn primary">${signup ? "Create account" : "Sign in"}</button>
     </form>
-    ${OPTS.google && NATIVE && !signup ? `<p class="small muted">Do you sign in with Google? In the app, use your email and a password. ${OPTS.reset ? `Tap <b>Forgot password?</b> to create one.` : `Add one in the dashboard at <b>${esc(new URL(API).host)}/parent/</b>, under Settings.`}</p>` : ""}
+    ${OPTS.google && NATIVE && !GOOGLE_NATIVE && !signup ? `<p class="small muted">Do you sign in with Google? In the app, use your email and a password. ${OPTS.reset ? `Tap <b>Forgot password?</b> to create one.` : `Add one in the dashboard at <b>${esc(new URL(API).host)}/parent/</b>, under Settings.`}</p>` : ""}
     <p class="small muted" style="text-align:center">${signup ? "Already have an account?" : "New here?"} <button class="linkbtn" data-mode="${signup ? "login" : "signup"}">${signup ? "Sign in" : "Create an account"}</button></p>
     ${foot}
   </div></div>`;
 }
 function wireAuth() {
+  $("#googleBtn")?.addEventListener("click", () => startGoogle().catch(() => toast("Couldn't open the browser. Use your email instead.")));
   $("#notParent")?.addEventListener("click", () => {
     try { localStorage.removeItem("ls.mode"); } catch {}
     location.replace("./index.html");
@@ -394,4 +422,13 @@ async function tabSettings(body) {
 
 // keep the request badge fresh
 setInterval(async () => { if (ME && document.visibilityState === "visible") { const before = ME.pending; try { await refreshMe(); } catch { return; } if (ME.pending !== before) { const b = $(".tab[data-tab=requests]"); if (b) b.innerHTML = "Requests" + (ME.pending ? `<span class="badge">${ME.pending}</span>` : ""); if (TAB === "requests" && !$("#tabBody form")) loadTab(); } } }, 30000);
-if (window.LS_APP !== "child") boot();
+async function start() {
+  if (GOOGLE_NATIVE) {
+    CAP.Plugins.App.addListener("appUrlOpen", e => finishGoogle(e.url));
+    // If Android closed the app during sign-in, the return link is what started it again.
+    const link = localStorage.getItem("ls.googleVerifier") && (await CAP.Plugins.App.getLaunchUrl().catch(() => null))?.url;
+    if (link?.startsWith("littlescreen:")) { await finishGoogle(link); if (ME !== undefined) return; }
+  }
+  boot();
+}
+if (window.LS_APP !== "child") start();
