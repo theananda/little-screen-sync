@@ -14,6 +14,7 @@ On first open the app asks **Who uses this device?**
 - The dashboard code lives once, in `public/parent/dashboard.js` and `dashboard.css`. The server and `build-web.mjs` hand the same files to the app.
 - In a browser, parents stay signed in with a cookie. The Android and iOS apps run from `https://localhost` / `capacitor://localhost`, where that cookie isn't sent, so the server gives them a token instead. Only those two addresses may use it (`APP_ORIGINS` in `server/index.js`).
 - "Continue with Google" isn't in the APK yet, because Google blocks sign-in inside app web views. Parents who use Google can create a password with **Forgot password?**
+- **Kids mode:** a signed-in parent can tap **Kids mode** to hand over their own phone. The server signs them out there and turns the phone into a child device (`devices.parent_phone`) without a pairing code. The PIN signs them back in. On a child's own device the PIN can never open the dashboard.
 - A paired device never opens the dashboard in the app. To change a device's mode, unpair it (child) or sign out (parent).
 - Devices paired before this version stay paired.
 

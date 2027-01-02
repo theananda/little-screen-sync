@@ -344,6 +344,19 @@ app.post("/api/devices/pair-code", parent, async (req, res) => {
   if (!code) throw new Error("Couldn't make a code. Try again.");
   res.json({ code, expiresInMin: 15 });
 });
+// Kids mode: the parent hands over their own phone. It becomes a child device without a pairing code,
+// and the parent is signed out on it. The PIN signs them back in (see /api/device/grownup).
+app.post("/api/devices/kids-mode", parent, jsonOnly, async (req, res) => {
+  if (!req.fam.pin) throw bad("Set a device PIN first. You'll need it to come back to parent mode.");
+  const token = newToken(), id = String(req.body.deviceId || "");
+  // Use the same device entry each time, so today's watch time carries over.
+  let d = /^[0-9a-f-]{36}$/i.test(id) ? await one("update devices set token_hash=$3, last_seen=now() where id=$1 and family_id=$2 and parent_phone returning id", [id, req.fam.id, sha256(token)]) : null;
+  if (!d) d = await one("insert into devices(family_id, name, token_hash, last_seen, parent_phone) values($1,$2,$3,now(),true) returning id", [req.fam.id, "Parent's phone (kids mode)", sha256(token)]);
+  await q("delete from sessions where token_hash=$1", [sha256(sessionToken(req))]);
+  res.set("Set-Cookie", `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  res.set("Cache-Control", "no-store");
+  res.json({ deviceToken: token, deviceId: d.id });
+});
 app.patch("/api/devices/:id", parent, jsonOnly, async (req, res) => {
   const d = await one("select * from devices where id=$1 and family_id=$2", [req.params.id, req.fam.id]);
   if (!d) throw bad("Device not found.", 404);
@@ -422,7 +435,7 @@ app.get("/api/device/feed", device, async (req, res) => {
   const { rules, videos } = await buildFeed(req.fam);
   const u = usageOf(req.dev, req.fam);
   res.json({
-    v: req.fam.rules_version, deviceName: req.dev.name, hasPin: Boolean(req.fam.pin),
+    v: req.fam.rules_version, deviceName: req.dev.name, hasPin: Boolean(req.fam.pin), parentPhone: req.dev.parent_phone,
     channels: rules.whitelist.map(c => ({ id: c.id || c.handle, title: c.title, thumb: c.thumb || "" })),
     videos: videos.map(publicVideo), remaining: u.remaining, limit: u.limit
   });
@@ -471,6 +484,15 @@ app.post("/api/device/grownup", device, async (req, res) => {
   }
   await q("update devices set pin_fails=0, pin_locked_until=null where id=$1", [d.id]);
   const action = req.body.action;
+  if (action === "parent") {
+    // Leave kids mode. Never allowed on a child's own device, where the PIN only adds time or unpairs.
+    if (!d.parent_phone) throw bad("This is a child's device. Use the parent dashboard on your own phone.", 403);
+    await q("update devices set token_hash=$2 where id=$1", [d.id, sha256(newToken())]);   // ends the child sign-in
+    const t = newToken(); await q("insert into sessions(token_hash, family_id) values($1,$2)", [sha256(t), f.id]);
+    res.set("Cache-Control", "no-store");
+    if (APP_ORIGINS.has(req.get("origin"))) return res.json({ ok: true, token: t });
+    setSession(res, t); return res.json({ ok: true });
+  }
   if (action === "extra") await addExtra(d, f, parseInt(req.body.minutes, 10));
   else if (action === "unpair") await q("delete from devices where id=$1", [d.id]);
   const fresh = action === "unpair" ? null : await one("select * from devices where id=$1", [d.id]);

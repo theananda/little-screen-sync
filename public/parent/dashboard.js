@@ -68,6 +68,7 @@ function render() {
   const app = $("#app");
   if (ME === undefined) { app.innerHTML = ""; return; }
   if (!ME) { app.innerHTML = authHTML(); wireAuth(); return; }
+  if (!TABS.some(t => t[0] === TAB)) TAB = "requests";   // e.g. signed in again after the kids mode screen
   app.innerHTML = shellHTML();
   wireShell();
   loadTab();
@@ -157,6 +158,7 @@ function wireAuth() {
 function shellHTML() {
   return `<header class="bar"><div class="wrap">
       <div class="brand">${LOGO}<span>Little Screen</span></div><span class="pill">Parents</span><div class="spacer"></div>
+      ${IN_APP ? `<button class="btn sm primary" id="kidsMode">Kids mode</button>` : ""}
       <button class="btn sm ghost lock-out" id="signOut" aria-label="Sign out" title="Sign out (${esc(ME.email)})">${OUT}<span>Sign out</span></button>
     </div></header>
     <main class="wrap">
@@ -167,6 +169,7 @@ function shellHTML() {
 }
 function wireShell() {
   $$("[data-tab]").forEach(b => b.onclick = () => { TAB = b.dataset.tab; history.replaceState(null, "", "#" + TAB); render(); });
+  $("#kidsMode")?.addEventListener("click", () => kidsModeScreen($("#tabBody")));
   $("#signOut").onclick = async () => { 
     try { await api("POST", "/api/auth/logout", {}); } catch (e) { return toast(e.message); }
     if (NATIVE) session.set("");
@@ -180,6 +183,38 @@ async function loadTab() {
   try { await fns[TAB](body); } catch (e) { body.innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
 }
 async function refreshMe() { ME = await api("GET", "/api/me"); }
+
+/* ---------- kids mode (app only): hand this phone to your child ---------- */
+function kidsModeScreen(body) {
+  TAB = "kids"; clearInterval(window._devPoll);
+  $$("[data-tab]").forEach(b => b.setAttribute("aria-selected", "false"));
+  const back = `<button class="btn" id="kidsCancel">Cancel</button>`;
+  body.innerHTML = ME.pinSet ? `<div class="panel"><h2>Hand this phone to your child?</h2>
+      <p>They'll see only the videos you allow. Your dashboard is locked until you come back.</p>
+      <p><b>To come back:</b> tap the lock at the top, enter your PIN, then tap <b>Back to parent mode</b>.</p>
+      <div id="kidsMsg"></div>
+      <div class="row"><button class="btn primary" id="kidsGo">Switch to kids mode</button>${back}</div>
+      <p class="muted small">Not sure of your PIN? Change it in Settings first.</p></div>`
+    : `<div class="panel"><h2>Set a PIN first</h2>
+      <p>You'll use it to come back to parent mode, so your child can't open the dashboard.</p>
+      <div class="row"><button class="btn primary" id="kidsPin">Set a PIN</button>${back}</div></div>`;
+  window.scrollTo(0, 0);
+  const open = tab => { TAB = tab; history.replaceState(null, "", "#" + TAB); render(); };
+  $("#kidsCancel").onclick = () => open("requests");
+  $("#kidsPin")?.addEventListener("click", () => open("settings"));
+  $("#kidsGo")?.addEventListener("click", async e => {
+    e.currentTarget.disabled = true;
+    try {
+      const r = await api("POST", "/api/devices/kids-mode", { deviceId: localStorage.getItem("ls.kidsDevice") || "" });
+      localStorage.setItem("ls.kidsDevice", r.deviceId);
+      localStorage.setItem("ls.token", JSON.stringify(r.deviceToken));
+      localStorage.setItem("ls.mode", '"child"');
+      localStorage.removeItem("ls.feed");
+      if (NATIVE) session.set("");
+      location.replace("./index.html");
+    } catch (err) { if ($("#kidsMsg")) { $("#kidsMsg").innerHTML = `<div class="msg bad">${esc(err.message)}</div>`; $("#kidsGo").disabled = false; } }
+  });
+}
 
 /* ---------- requests ---------- */
 async function tabRequests(body) {
@@ -313,7 +348,7 @@ async function tabSettings(body) {
     <div class="field"><label for="sTz">Time zone (when the daily limit resets)</label><select id="sTz">${zones.map(z => `<option ${z === ME.tz ? "selected" : ""}>${esc(z)}</option>`).join("")}</select></div>
   </div>
   <div class="panel"><h2>Device PIN</h2>
-    <p class="muted small">Grown-ups use this PIN on the child's device to add time or unpair it. It's checked on the server and never stored on the device.</p>
+    <p class="muted small">Grown-ups use this PIN on the child's device to add time or unpair it, and to leave kids mode on your own phone. It's checked on the server and never stored on the device.</p>
     <p>${ME.pinSet ? `<span class="pill ok">PIN is set</span>` : `<span class="pill warn">No PIN yet</span>`}</p>
     <form id="pinForm" class="row"><input id="pinIn" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="4 to 6 numbers" aria-label="New PIN"><button class="btn primary">${ME.pinSet ? "Change PIN" : "Set PIN"}</button></form>
   </div>
